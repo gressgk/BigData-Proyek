@@ -32,11 +32,33 @@ public class SalesMapper
 
         long price = CsvParser.getPriceInCents(record);
 
+        String month = CsvParser.getSalesMonth(record);
+        String category = CsvParser.getCategory(record);
+        String state = CsvParser.getCustomerState(record);
+
         // Total revenue
         context.write(revenueKey, new LongWritable(price));
 
         // Total items sold
         context.write(itemsKey, new LongWritable(1));
+
+        // Monthly revenue
+        context.write(
+                new Text("monthly_revenue:" + month),
+                new LongWritable(price)
+        );
+
+        // Category revenue
+        context.write(
+                new Text("category_revenue:" + category),
+                new LongWritable(price)
+        );
+
+        // Regional revenue
+        context.write(
+                new Text("regional_revenue:" + state),
+                new LongWritable(price)
+        );
 
         context.getCounter("DATA_QUALITY", "VALID_ROWS")
                 .increment(1);
