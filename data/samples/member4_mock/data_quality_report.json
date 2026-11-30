@@ -1,0 +1,1 @@
+{"input_rows": 250, "valid_rows": 225, "rejected_rows": 5, "duplicate_removed": 8, "excluded_rows": 12, "join_coverage": {"matched_sellers_percent": 38.0, "unmatched_sellers_percent": 62.0}, "note": "MOCK / SYNTHETIC fixture only; not ETL results"}
