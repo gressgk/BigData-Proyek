@@ -232,3 +232,18 @@ data/processed/*
 outputs/
 checkpoints/
 stream_inbox/
+
+# Java
+*.class
+
+# Maven
+dependency-reduced-pom.xml
+
+# IntelliJ IDEA
+.idea/
+*.iml
+
+# Java Eclipse / VS Code generated files
+.classpath
+.project
+.settings/

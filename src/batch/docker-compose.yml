@@ -1,0 +1,103 @@
+services:
+  namenode:
+    build: .
+    image: retailpulse-hadoop:3.4.2
+    container_name: retailpulse-namenode
+    hostname: namenode
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        if [ ! -f /data/namenode/current/VERSION ]; then
+          hdfs namenode -format -nonInteractive || exit 1
+        fi
+        exec hdfs namenode
+    ports:
+      - "127.0.0.1:9870:9870"
+    volumes:
+      - namenode_data:/data/namenode
+      - ../../:/workspace
+    networks:
+      - hadoop-network
+
+  datanode:
+    image: retailpulse-hadoop:3.4.2
+    container_name: retailpulse-datanode
+    hostname: datanode
+    entrypoint: ["/bin/bash", "-c"]
+    command: ["exec hdfs datanode"]
+    depends_on:
+      - namenode
+    volumes:
+      - datanode_data:/data/datanode
+    networks:
+      - hadoop-network
+
+  resourcemanager:
+    image: retailpulse-hadoop:3.4.2
+    container_name: retailpulse-resourcemanager
+    hostname: resourcemanager
+    entrypoint: ["/bin/bash", "-c"]
+    command: ["exec yarn resourcemanager"]
+    ports:
+      - "127.0.0.1:8088:8088"
+    depends_on:
+      - namenode
+    networks:
+      - hadoop-network
+
+  nodemanager:
+    image: retailpulse-hadoop:3.4.2
+    container_name: retailpulse-nodemanager
+    hostname: nodemanager
+    entrypoint: ["/bin/bash", "-c"]
+    command: ["exec yarn nodemanager"]
+    depends_on:
+      - resourcemanager
+      - datanode
+    networks:
+      - hadoop-network
+
+  hive:
+    image: apache/hive:4.0.1
+    container_name: retailpulse-hive
+    hostname: hive
+
+    profiles:
+      - hive
+
+    environment:
+      SERVICE_NAME: hiveserver2
+      DB_DRIVER: derby
+      HIVE_CUSTOM_CONF_DIR: /custom-conf
+      HADOOP_CONF_DIR: /custom-conf
+
+    ports:
+      - "127.0.0.1:10000:10000"
+      - "127.0.0.1:10002:10002"
+
+    depends_on:
+      - namenode
+      - datanode
+      - resourcemanager
+      - nodemanager
+
+    volumes:
+      - ./hive/config/hive-site.xml:/custom-conf/hive-site.xml:ro
+      - ./config/core-site.xml:/custom-conf/core-site.xml:ro
+      - ./config/hdfs-site.xml:/custom-conf/hdfs-site.xml:ro
+      - ./config/mapred-site.xml:/custom-conf/mapred-site.xml:ro
+      - ./config/yarn-site.xml:/custom-conf/yarn-site.xml:ro
+      - ../../:/workspace
+      - hive_metastore:/opt/hive/metadata
+
+    networks:
+      - hadoop-network
+
+volumes:
+  namenode_data:
+  datanode_data:
+  hive_metastore:
+
+networks:
+  hadoop-network:
+    driver: bridge
