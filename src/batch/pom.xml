@@ -35,6 +35,12 @@
             <version>1.9.0</version>
         </dependency>
 
+        <!-- JSON Export -->
+        <dependency>
+            <groupId>com.google.code.gson</groupId>
+            <artifactId>gson</artifactId>
+            <version>2.11.0</version>
+        </dependency>
     </dependencies>
 
     <build>
