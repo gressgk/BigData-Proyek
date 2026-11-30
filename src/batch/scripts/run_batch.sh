@@ -5,42 +5,51 @@ set -e
 JAR_FILE="/workspace/src/batch/target/retailpulse-batch.jar"
 
 INPUT="/retailpulse/input/historical_sales.csv"
-OUTPUT="/retailpulse/output/sales"
+
+SALES_OUTPUT="/retailpulse/output/sales"
+ORDER_OUTPUT="/retailpulse/output/orders"
 
 echo "================================"
 echo "RetailPulse - Batch Processing"
 echo "================================"
 
-# Check JAR file
 if [ ! -f "$JAR_FILE" ]; then
     echo "Error: JAR file not found."
     echo "Run mvn clean package first."
     exit 1
 fi
 
-# Check HDFS input
 if ! hdfs dfs -test -f "$INPUT"; then
     echo "Error: Historical dataset not found in HDFS."
     exit 1
 fi
 
-# Remove previous batch output
-if hdfs dfs -test -e "$OUTPUT"; then
-    echo "Removing previous output..."
-    hdfs dfs -rm -r "$OUTPUT"
-fi
+# Remove previous outputs
+for OUTPUT in "$SALES_OUTPUT" "$ORDER_OUTPUT"; do
+    if hdfs dfs -test -e "$OUTPUT"; then
+        echo "Removing previous output: $OUTPUT"
+        hdfs dfs -rm -r "$OUTPUT"
+    fi
+done
 
-# Execute MapReduce
-echo "Running MapReduce job..."
+# Run both MapReduce jobs
+echo "Running MapReduce jobs..."
 
-hadoop jar "$JAR_FILE" "$INPUT" "$OUTPUT"
+hadoop jar "$JAR_FILE" "$INPUT" "$SALES_OUTPUT"
 
-# Display results
+# Sales results
 echo "================================"
-echo "Batch Processing Results"
+echo "Historical Sales Results"
 echo "================================"
 
-hdfs dfs -cat "$OUTPUT/part-r-*"
+hdfs dfs -cat "$SALES_OUTPUT/part-r-*"
+
+# Order results
+echo "================================"
+echo "Historical Order Results"
+echo "================================"
+
+hdfs dfs -cat "$ORDER_OUTPUT/_summary.tsv"
 
 echo "================================"
 echo "Batch processing completed!"
