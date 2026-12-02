@@ -247,3 +247,10 @@ dependency-reduced-pom.xml
 .classpath
 .project
 .settings/
+
+
+# Member 4 - Python environment
+.venv-member4/
+__pycache__/
+.pytest_cache/
+*.pyc

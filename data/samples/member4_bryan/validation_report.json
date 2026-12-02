@@ -1,0 +1,22 @@
+{
+  "status": "PASS",
+  "source": "Hadoop MapReduce",
+  "data_scope": "historical",
+  "expected_revenue": 10547396.01,
+  "actual_revenue": 10547396.01,
+  "expected_items": 88300,
+  "actual_items": 88300,
+  "expected_orders": 77182,
+  "actual_orders": 77182,
+  "expected_aov": 136.66,
+  "actual_aov": 136.66,
+  "checks": {
+    "total_revenue": true,
+    "items_sold": true,
+    "total_orders": true,
+    "average_order_value": true,
+    "monthly_revenue": true,
+    "category_revenue": true,
+    "regional_revenue": true
+  }
+}
