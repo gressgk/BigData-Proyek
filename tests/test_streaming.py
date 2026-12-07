@@ -27,7 +27,10 @@ from schema import EVENT_SCHEMA
 
 from stream_processor import (
     create_spark,
-    validate_events
+    validate_events,
+    start_pipeline,
+    process_available,
+    stop_queries
 )
 
 from aggregation import (
@@ -35,6 +38,17 @@ from aggregation import (
     aggregate_windows,
     save_category_snapshot,
     save_window_snapshot
+)
+
+sys.path.insert(
+    0,
+    str(ROOT / "src/rdd")
+)
+
+from rdd_validation import (
+    parse_row,
+    load_hadoop_metrics,
+    compare_with_hadoop
 )
 
 
@@ -57,6 +71,31 @@ def sample_row():
         "order_status": "delivered",
         "source_seller_matched": "false"
     }
+
+
+def replay_event(order_id, category, price, event_time):
+    row = {
+        **sample_row(),
+        "order_id": order_id,
+        "category": category,
+        "price": price
+    }
+
+    return create_event(row, event_time)
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def read_rejected(output):
+    records = []
+
+    for path in (output / "rejected_events").glob("part-*.json"):
+        with path.open(encoding="utf-8") as file:
+            records.extend(json.loads(line) for line in file)
+
+    return records
 
 
 def sample_event():
@@ -212,6 +251,97 @@ class TestProducer(unittest.TestCase):
                 )),
                 0
             )
+
+
+class TestRddValidation(unittest.TestCase):
+
+    def hadoop_file(self, directory):
+        path = Path(directory) / "historical_metrics.json"
+
+        path.write_text(
+            """{
+                "source": "Hadoop MapReduce",
+                "data_scope": "historical",
+                "currency": "BRL",
+                "summary": {
+                    "total_revenue": 150.10,
+                    "items_sold": 3,
+                    "total_orders": 2,
+                    "average_order_value": 75.05
+                },
+                "category_revenue": {
+                    "electronics": 100.10,
+                    "furniture": 50.00
+                }
+            }""",
+            encoding="utf-8"
+        )
+
+        return path
+
+    def totals(self):
+        return {
+            "total_items": 3,
+            "total_orders": 2,
+            "total_revenue_cents": 15010
+        }
+
+    # TEST 11
+    def test_parse_row_uses_integer_cents(self):
+        columns = ["order_id", "category", "price"]
+
+        self.assertEqual(
+            parse_row('ORD-1,"home, garden",0.29', columns),
+            ("ORD-1", "home, garden", 29)
+        )
+
+    # TEST 12
+    def test_hadoop_comparison_pass(self):
+        with TemporaryDirectory() as directory:
+            hadoop = load_hadoop_metrics(
+                self.hadoop_file(directory)
+            )
+
+        self.assertEqual(
+            hadoop["category_cents"],
+            {"electronics": 10010, "furniture": 5000}
+        )
+
+        result = compare_with_hadoop(
+            {"electronics": 10010, "furniture": 5000},
+            self.totals(),
+            hadoop
+        )
+
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(result["categories_matched"], 2)
+
+    # TEST 13
+    def test_hadoop_comparison_detects_one_cent_difference(self):
+        with TemporaryDirectory() as directory:
+            hadoop = load_hadoop_metrics(
+                self.hadoop_file(directory)
+            )
+
+        result = compare_with_hadoop(
+            {"electronics": 10011, "toys": 5000},
+            self.totals(),
+            hadoop
+        )
+
+        self.assertEqual(result["status"], "FAIL")
+        self.assertFalse(result["checks"]["category_revenue"])
+        self.assertFalse(result["checks"]["category_set"])
+        self.assertEqual(result["missing_in_rdd"], ["furniture"])
+        self.assertEqual(result["missing_in_hadoop"], ["toys"])
+        self.assertEqual(
+            result["mismatches"],
+            [{
+                "category": "electronics",
+                "rdd_cents": 10011,
+                "hadoop_cents": 10010
+            }]
+        )
 
 
 class TestSparkStreaming(unittest.TestCase):
@@ -412,6 +542,159 @@ class TestSparkStreaming(unittest.TestCase):
                 (output / "window_metrics.json")
                 .is_file()
             )
+
+    def run_pipeline(self, inbox, checkpoint, output):
+        return start_pipeline(
+            self.spark,
+            inbox,
+            checkpoint,
+            output,
+            ingest_interval="1 second",
+            aggregate_interval="1 second"
+        )
+
+    # TEST 9
+    def test_new_files_duplicates_and_invalid_events(self):
+        with TemporaryDirectory() as directory:
+            base = Path(directory)
+            inbox = base / "inbox"
+            output = base / "output"
+
+            queries = self.run_pipeline(
+                inbox,
+                base / "checkpoint",
+                output
+            )
+
+            try:
+                # File 1 arrives while the queries are running
+                write_batch([
+                    replay_event("ORD-A", "electronics", "100.00",
+                                 "2026-11-30T14:00:05Z"),
+                    replay_event("ORD-B", "furniture", "50.00",
+                                 "2026-11-30T14:00:06Z")
+                ], inbox, 1)
+
+                process_available(queries)
+
+                live = read_json(output / "live_metrics.json")
+                self.assertEqual(live["revenue_cents"], 15000)
+                self.assertEqual(live["items_received"], 2)
+
+                # File 2 re-sends ORD-A (duplicate) and adds ORD-C
+                write_batch([
+                    replay_event("ORD-A", "electronics", "100.00",
+                                 "2026-11-30T14:00:40Z"),
+                    replay_event("ORD-C", "electronics", "25.00",
+                                 "2026-11-30T14:00:41Z")
+                ], inbox, 2)
+
+                process_available(queries)
+
+                live = read_json(output / "live_metrics.json")
+                self.assertEqual(live["revenue_cents"], 17500)
+                self.assertEqual(live["items_received"], 3)
+
+                categories = {
+                    row["category"]: (
+                        row["revenue_cents"],
+                        row["items_received"]
+                    )
+                    for row in read_json(
+                        output / "trending_categories.json"
+                    )
+                }
+
+                self.assertEqual(categories, {
+                    "electronics": (12500, 2),
+                    "furniture": (5000, 1)
+                })
+
+                windows = {
+                    row["window_start"]: row["items_received"]
+                    for row in read_json(
+                        output / "window_metrics.json"
+                    )
+                }
+
+                self.assertEqual(windows, {
+                    "2026-11-30T14:00:00Z": 2,
+                    "2026-11-30T14:00:30Z": 1
+                })
+
+                # File 3 contains an invalid event only
+                write_batch([
+                    replay_event("ORD-D", "toys", "-5.00",
+                                 "2026-11-30T14:00:50Z")
+                ], inbox, 3)
+
+                process_available(queries)
+
+                live = read_json(output / "live_metrics.json")
+                self.assertEqual(live["revenue_cents"], 17500)
+                self.assertEqual(live["items_received"], 3)
+
+                rejected = read_rejected(output)
+                self.assertEqual(len(rejected), 1)
+                self.assertEqual(rejected[0]["event_id"], "ORD-D:1")
+                self.assertEqual(
+                    rejected[0]["validation_status"],
+                    "INVALID_PRICE"
+                )
+
+            finally:
+                stop_queries(queries)
+
+    # TEST 10
+    def test_checkpoint_recovery_after_restart(self):
+        with TemporaryDirectory() as directory:
+            base = Path(directory)
+            inbox = base / "inbox"
+            checkpoint = base / "checkpoint"
+            output = base / "output"
+
+            # Run 1
+            queries = self.run_pipeline(inbox, checkpoint, output)
+
+            try:
+                write_batch([
+                    replay_event("ORD-A", "electronics", "100.00",
+                                 "2026-11-30T14:00:05Z"),
+                    replay_event("ORD-B", "furniture", "50.00",
+                                 "2026-11-30T14:00:06Z")
+                ], inbox, 1)
+
+                process_available(queries)
+            finally:
+                stop_queries(queries)
+
+            # Run 2: same inbox and checkpoint, nothing deleted
+            queries = self.run_pipeline(inbox, checkpoint, output)
+
+            try:
+                process_available(queries)
+
+                # Old files must not be counted again
+                live = read_json(output / "live_metrics.json")
+                self.assertEqual(live["revenue_cents"], 15000)
+                self.assertEqual(live["items_received"], 2)
+
+                # Duplicate of ORD-B from before the restart + new ORD-E
+                write_batch([
+                    replay_event("ORD-B", "furniture", "50.00",
+                                 "2026-11-30T14:01:00Z"),
+                    replay_event("ORD-E", "toys", "10.00",
+                                 "2026-11-30T14:01:01Z")
+                ], inbox, 2)
+
+                process_available(queries)
+
+                live = read_json(output / "live_metrics.json")
+                self.assertEqual(live["revenue_cents"], 16000)
+                self.assertEqual(live["items_received"], 3)
+
+            finally:
+                stop_queries(queries)
 
 
 if __name__ == "__main__":

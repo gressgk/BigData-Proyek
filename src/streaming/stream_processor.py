@@ -1,5 +1,7 @@
 
+import signal
 import argparse
+import threading
 
 from pathlib import Path
 
@@ -113,6 +115,154 @@ def validate_events(stream_df):
     )
 
 
+def start_pipeline(
+    spark,
+    inbox,
+    checkpoint,
+    output_dir,
+    ingest_interval="2 seconds",
+    aggregate_interval="5 seconds"
+):
+    """Start the four streaming queries and return them in pipeline order.
+
+    Order matters: queries 1-2 consume the JSON inbox, queries 3-4 consume
+    the de-duplicated Parquet written by query 1.
+    """
+    accepted_path = output_dir / "accepted_events"
+    rejected_path = output_dir / "rejected_events"
+
+    for path in (inbox, checkpoint, accepted_path, rejected_path):
+        path.mkdir(parents=True, exist_ok=True)
+
+    queries = []
+
+    try:
+        # 1. Read incoming events
+        stream_df = read_stream(spark, inbox)
+
+        # 2. Validate incoming events
+        validated_df = validate_events(stream_df)
+
+        # 3. Separate valid and invalid events
+        valid_df = validated_df.filter(
+            F.col("validation_status") == "VALID"
+        )
+
+        invalid_df = validated_df.filter(
+            F.col("validation_status") != "VALID"
+        )
+
+        # 4. Remove duplicate events (state kept in checkpoint,
+        #    so duplicates are also ignored after a restart)
+        unique_df = (
+            valid_df
+            .select(
+                "event_id",
+                "category",
+                "price_cents",
+                "event_time"
+            )
+            .dropDuplicates(["event_id"])
+        )
+
+        # QUERY 1: Save unique valid events
+        queries.append(
+            unique_df.writeStream
+            .queryName("retailpulse_deduplication")
+            .format("parquet")
+            .outputMode("append")
+            .option(
+                "checkpointLocation",
+                (checkpoint / "deduplication").as_uri()
+            )
+            .option("path", accepted_path.as_uri())
+            .trigger(processingTime=ingest_interval)
+            .start()
+        )
+
+        # QUERY 2: Save invalid events
+        queries.append(
+            invalid_df.writeStream
+            .queryName("retailpulse_rejected_events")
+            .format("json")
+            .outputMode("append")
+            .option(
+                "checkpointLocation",
+                (checkpoint / "rejected").as_uri()
+            )
+            .option("path", rejected_path.as_uri())
+            .trigger(processingTime=ingest_interval)
+            .start()
+        )
+
+        # 5. Read accepted events as a new stream
+        accepted_df = (
+            spark.readStream
+            .schema(unique_df.schema)
+            .parquet(accepted_path.as_uri())
+        )
+
+        # QUERY 3: Category and live metrics
+        queries.append(
+            aggregate_categories(accepted_df).writeStream
+            .queryName("retailpulse_category_sales")
+            .outputMode("complete")
+            .option(
+                "checkpointLocation",
+                (checkpoint / "categories").as_uri()
+            )
+            .foreachBatch(
+                lambda df, batch_id:
+                    save_category_snapshot(
+                        df,
+                        batch_id,
+                        output_dir
+                    )
+            )
+            .trigger(processingTime=aggregate_interval)
+            .start()
+        )
+
+        # QUERY 4: Window metrics
+        queries.append(
+            aggregate_windows(accepted_df).writeStream
+            .queryName("retailpulse_window_metrics")
+            .outputMode("complete")
+            .option(
+                "checkpointLocation",
+                (checkpoint / "windows").as_uri()
+            )
+            .foreachBatch(
+                lambda df, batch_id:
+                    save_window_snapshot(
+                        df,
+                        batch_id,
+                        output_dir
+                    )
+            )
+            .trigger(processingTime=aggregate_interval)
+            .start()
+        )
+
+    except Exception:
+        stop_queries(queries)
+        raise
+
+    return queries
+
+
+def process_available(queries):
+    """Block until every query has processed all data available now."""
+    for query in queries:
+        query.processAllAvailable()
+
+
+def stop_queries(queries):
+    for query in reversed(queries):
+        if query.isActive:
+            query.stop()
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="RetailPulse Stream Processor"
@@ -142,14 +292,6 @@ def main():
     checkpoint = args.checkpoint.resolve()
     output_dir = args.output.resolve()
 
-    accepted_path = output_dir / "accepted_events"
-    rejected_path = output_dir / "rejected_events"
-
-    inbox.mkdir(parents=True, exist_ok=True)
-    checkpoint.mkdir(parents=True, exist_ok=True)
-    accepted_path.mkdir(parents=True, exist_ok=True)
-    rejected_path.mkdir(parents=True, exist_ok=True)
-
     spark = create_spark()
 
     queries = []
@@ -163,128 +305,12 @@ def main():
         print("Checkpoint:", checkpoint)
         print("Output:", output_dir)
 
-        # 1. Read incoming events
-        stream_df = read_stream(spark, inbox)
-
-        # 2. Validate incoming events
-        validated_df = validate_events(stream_df)
-
-        # 3. Separate valid and invalid events
-        valid_df = validated_df.filter(
-            F.col("validation_status") == "VALID"
+        queries = start_pipeline(
+            spark,
+            inbox,
+            checkpoint,
+            output_dir
         )
-
-        invalid_df = validated_df.filter(
-            F.col("validation_status") != "VALID"
-        )
-
-        # 4. Remove duplicate events
-        unique_df = (
-            valid_df
-            .select(
-                "event_id",
-                "category",
-                "price_cents",
-                "event_time"
-            )
-            .dropDuplicates(["event_id"])
-        )
-
-        # QUERY 1: Save unique valid events
-        dedup_query = (
-            unique_df.writeStream
-            .queryName("retailpulse_deduplication")
-            .format("parquet")
-            .outputMode("append")
-            .option(
-                "checkpointLocation",
-                (checkpoint / "deduplication").as_uri()
-            )
-            .option("path", accepted_path.as_uri())
-            .trigger(processingTime="2 seconds")
-            .start()
-        )
-
-        queries.append(dedup_query)
-
-        # QUERY 2: Save invalid events
-        rejected_query = (
-            invalid_df.writeStream
-            .queryName("retailpulse_rejected_events")
-            .format("json")
-            .outputMode("append")
-            .option(
-                "checkpointLocation",
-                (checkpoint / "rejected").as_uri()
-            )
-            .option("path", rejected_path.as_uri())
-            .trigger(processingTime="2 seconds")
-            .start()
-        )
-
-        queries.append(rejected_query)
-
-        # 5. Read accepted events as a new stream
-        accepted_df = (
-            spark.readStream
-            .schema(unique_df.schema)
-            .parquet(accepted_path.as_uri())
-        )
-
-        # 6. Build streaming aggregations
-        category_df = aggregate_categories(
-            accepted_df
-        )
-
-        window_df = aggregate_windows(
-            accepted_df
-        )
-
-        # QUERY 3: Category and live metrics
-        category_query = (
-            category_df.writeStream
-            .queryName("retailpulse_category_sales")
-            .outputMode("complete")
-            .option(
-                "checkpointLocation",
-                (checkpoint / "categories").as_uri()
-            )
-            .foreachBatch(
-                lambda df, batch_id:
-                    save_category_snapshot(
-                        df,
-                        batch_id,
-                        output_dir
-                    )
-            )
-            .trigger(processingTime="5 seconds")
-            .start()
-        )
-
-        queries.append(category_query)
-
-        # QUERY 4: Window metrics
-        window_query = (
-            window_df.writeStream
-            .queryName("retailpulse_window_metrics")
-            .outputMode("complete")
-            .option(
-                "checkpointLocation",
-                (checkpoint / "windows").as_uri()
-            )
-            .foreachBatch(
-                lambda df, batch_id:
-                    save_window_snapshot(
-                        df,
-                        batch_id,
-                        output_dir
-                    )
-            )
-            .trigger(processingTime="5 seconds")
-            .start()
-        )
-
-        queries.append(window_query)
 
         print("\n=== ACTIVE STREAMING QUERIES ===")
 
@@ -299,15 +325,26 @@ def main():
         print("Waiting for incoming JSON files...")
         print("Press Ctrl+C to stop.\n")
 
-        spark.streams.awaitAnyTermination()
+        # Ctrl+C must not interrupt a Py4J call midway (that breaks the
+        # Python-JVM connection), so the handler only sets a flag.
+        stop_requested = threading.Event()
 
-    except KeyboardInterrupt:
+        def request_stop(signum, frame):
+            stop_requested.set()
+
+        signal.signal(signal.SIGINT, request_stop)
+        signal.signal(signal.SIGTERM, request_stop)
+
+        while not stop_requested.is_set():
+            # Raises StreamingQueryException if a query fails
+            if spark.streams.awaitAnyTermination(timeout=1):
+                print("A streaming query terminated unexpectedly.")
+                break
+
         print("\nStopping stream processor...")
 
     finally:
-        for query in reversed(queries):
-            if query.isActive:
-                query.stop()
+        stop_queries(queries)
 
         spark.stop()
 

@@ -71,6 +71,7 @@ data/raw/
 - VS Code atau editor Python lain.
 - Dependensi awal: `pandas`, `numpy`, `pyarrow`, `jupyter`, `pytest`.
 - Hadoop, Hive, Spark, Docker: **belum diperlukan untuk menjalankan eksplorasi Member 1**; environment modul lain didokumentasikan menyusul setelah diverifikasi anggota terkait.
+- Spark (Member 3), sudah diverifikasi: WSL 2 Ubuntu 24.04, OpenJDK 11 atau 21, Python 3.12, **PySpark 3.5.6 dari pip** (`infra/spark/requirements-spark.txt`). Jangan arahkan `SPARK_HOME` ke instalasi Spark versi lain; lihat [docs/stream_processing.md](docs/stream_processing.md).
 
 Proyek dapat dikerjakan dari macOS maupun Windows; gunakan `pathlib` untuk lokasi file dan jangan commit `.venv` atau konfigurasi lokal.
 
@@ -111,6 +112,20 @@ Setelah menempatkan enam CSV di `data\raw\`:
 ```powershell
 python src/etl/explore.py
 ```
+
+## 7a. Menjalankan modul Spark (Member 3, WSL/Linux)
+
+```bash
+python3 -m venv ~/venvs/retailpulse
+~/venvs/retailpulse/bin/pip install -r infra/spark/requirements-spark.txt
+
+bash infra/spark/run_rdd.sh                  # validasi RDD vs ETL & Hadoop
+bash infra/spark/run_stream.sh --reset       # terminal 1: Structured Streaming
+bash infra/spark/run_producer.sh             # terminal 2: replay ±500 item
+bash infra/spark/run_tests.sh                # tes Member 3
+```
+
+Output live untuk dashboard ditulis ke `outputs/streaming/`. Detail algoritma, kontrak output, dan bukti pengujian: [docs/stream_processing.md](docs/stream_processing.md).
 
 ## 8. Struktur repository (target)
 
@@ -222,7 +237,7 @@ Buat Pull Request `member-1 → main`, lakukan review, lalu merge. **Jangan hapu
 | Dataset acquisition & `explore.py` | Awal eksplorasi — perlu diverifikasi lewat commit dan output lokal |
 | ETL cleaning/integration | Planned |
 | HDFS dan Hadoop | Planned |
-| Spark streaming | Planned |
+| Spark streaming + RDD validation | Selesai dan teruji (13 tes lulus; full replay 21.897 item cocok dengan ETL; RDD cocok dengan Hadoop 74/74 kategori) — [docs/stream_processing.md](docs/stream_processing.md) |
 | Dashboard | Planned |
 | End-to-end testing | Planned |
 
