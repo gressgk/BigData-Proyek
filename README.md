@@ -92,9 +92,10 @@ python src/etl/transform.py
 python src/etl/clean.py
 python src/etl/transform_features.py
 python src/etl/partition.py
+python src/etl/quality_report.py
 ```
 
-Hasil: `data/processed/historical_sales.csv`, `data/processed/replay_sales.csv`, dan laporan di `outputs/quality/`.
+Hasil: `data/processed/historical_sales.csv`, `data/processed/replay_sales.csv`, laporan di `outputs/quality/`, dan `data/processed/data_quality_report.json` untuk halaman Data Quality di dashboard.
 
 ### 5.3 Batch (Hadoop MapReduce)
 
