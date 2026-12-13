@@ -4,10 +4,10 @@ Folder ini berisi sampel kecil dan fixture. Dataset mentah dan hasil ETL tidak d
 
 ## Sumber
 
-| Sumber | Tautan | Tanggal akses | Lisensi |
-| --- | --- | --- | --- |
-| A: Brazilian E-Commerce Public Dataset by Olist | https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce | [isi tanggal akses] | [isi lisensi dari halaman Kaggle] |
-| B: Marketing Funnel by Olist | https://www.kaggle.com/datasets/olistbr/marketing-funnel-olist | [isi tanggal akses] | [isi lisensi dari halaman Kaggle] |
+| Sumber | Tautan | Lisensi |
+| --- | --- | --- |
+| A: Brazilian E-Commerce Public Dataset by Olist | https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce | CC BY-NC-SA 4.0 |
+| B: Marketing Funnel by Olist | https://www.kaggle.com/datasets/olistbr/marketing-funnel-olist | CC BY-NC-SA 4.0 |
 
 ## Jumlah record per file
 
