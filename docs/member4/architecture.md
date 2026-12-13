@@ -22,8 +22,8 @@ Lambda memiliki **batch layer** untuk sejarah dan **speed layer** untuk event ba
 
 ## Technical decisions
 
-- Clean data displit berdasarkan waktu/order; M1 owns schema dan split.
+- Data bersih dipisah berdasarkan waktu/order; M1 owns schema dan split.
 - Hadoop menulis agregat ke `outputs/batch/`, Member 2 owns files and accuracy.
 - Spark menulis snapshot ke `outputs/streaming/`, Member 3 owns files and idempotency.
 - Member 4 membaca file, validasi kolom/field, dan menampilkan grafik.
-- **Output aktual** tidak disimpan dalam ZIP starter ini, karena bergantung pada hasil ketiga anggota.
+- **Output aktual** tidak disimpan di repository karena dihasilkan oleh pipeline (ETL, Hadoop, Spark) dan diabaikan Git.

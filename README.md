@@ -2,238 +2,231 @@
 
 **Historical & Near Real-Time Retail Sales Intelligence Using Lambda Architecture**
 
-> UAS Big Data · 4 anggota · Periode pengembangan: 19 November–15 Desember 2026  
-> **Status:** Dalam pengembangan. Saat ini tahap awal meliputi setup repository, akuisisi dataset, dan eksplorasi data. Fitur lain di bawah merupakan target implementasi, bukan klaim sudah selesai.
+UAS Big Data 2026 Gasal, kelompok 4 anggota. Data: dua publikasi Olist di Kaggle.
 
 ## 1. Tentang proyek
 
-RetailPulse merupakan proyek analisis penjualan retail berbasis Big Data yang menggabungkan pengolahan data historis (batch) dan simulasi transaksi masuk secara bertahap (streaming). Studi kasus menggunakan dataset Olist dari Kaggle.
+RetailPulse menyatukan dua sumber data retail, membersihkannya, menyimpan data historis di HDFS, menghitung KPI penjualan dengan Hadoop MapReduce, dan memantau transaksi simulasi dengan Spark Structured Streaming. Hasilnya ditampilkan di dashboard Streamlit.
 
-Permasalahan yang ditangani: data retail tersebar di beberapa tabel/sumber, berpotensi mengandung data yang tidak valid, dan perlu diolah menjadi ringkasan penjualan yang dapat digunakan dalam pengambilan keputusan.
+Arsitektur Lambda dipilih karena kriteria meminta Hadoop untuk batch dan Spark untuk stream.
 
-**Target hasil:** pipeline ETL yang dapat diulang, data historis pada HDFS, agregasi batch menggunakan Hadoop MapReduce, simulasi streaming menggunakan Apache Spark, serta visualisasi hasil (target tambahan proyek).
+```text
+Kaggle dataset A + B
+        |
+   ETL (Python)  ->  clean, join, augmentasi, feature selection, split 80:20
+      /      \
+Historis 80%   Replay 20%
+    |              |
+   HDFS        Producer JSON
+    |              |
+MapReduce      Spark Structured Streaming
+    |              |
+outputs/batch  outputs/streaming
+      \          /
+     Dashboard Streamlit
+```
 
-## 2. Cakupan dan kriteria
+Diagram lengkap: [docs/member4/architecture.md](docs/member4/architecture.md).
 
-| Kriteria | Rencana implementasi | PIC |
-| --- | --- | --- |
-| Extraction dari 2 sumber | Brazilian E-Commerce Public Dataset + Marketing Funnel by Olist | Member 1 |
-| Transformation / cleaning | Missing values, duplikasi, format tanggal, validasi transaksi | Member 1 |
-| Augmented data | `sales_month`, kategori terjemahan, `business_segment` | Member 1 |
-| Dimensional reduction | Feature selection untuk kebutuhan analitik | Member 1 |
-| Loading / repository | HDFS | Member 2, input disediakan Member 1 |
-| Batch processing | Hadoop MapReduce | Member 2 |
-| Streaming processing | Spark Structured Streaming dengan replay event historis | Member 3 |
-| Data bermasalah + penanganan | Test case data corruption dan quality report | Member 1; diuji bersama |
-| >500 record | Validasi jumlah record pada hasil ETL | Member 1 |
-| Laporan | Kode, diagram arsitektur, spesifikasi data, algoritma, hasil pengujian | Semua |
+## 2. Status
 
-**Pilihan arsitektur:** Lambda Architecture karena terdapat jalur batch dan streaming. Materi Apache Hive, Parquet, dan PySpark RDD dapat dipakai sebagai pendukung ketika berguna, tanpa menggeser kriteria utama.
+Seluruh modul sudah diimplementasikan. Ringkasan hasil pada data Olist asli:
 
-## 3. Tim dan ownership
+| Tahap | Hasil |
+| --- | --- |
+| ETL | 112.650 baris input, 110.197 baris bersih, 2.453 dikecualikan (bukan delivered), 0 ditolak |
+| Split | 88.300 baris historis (77.182 pesanan), 21.897 baris replay (19.296 pesanan), irisan pesanan 0 |
+| Hadoop | Revenue historis BRL 10.547.396,01, validasi PASS |
+| RDD | Cocok dengan Hadoop pada 74 dari 74 kategori sampai cents |
+| Streaming | Replay penuh BRL 2.674.102,10 dari 21.897 item, duplikat tidak menambah total |
 
-| Anggota | Area | Deliverables utama |
-| --- | --- | --- |
-| Member 1 — Data Engineer | Sumber data, eksplorasi, ETL, kualitas data | `src/etl/`, `data/processed/` (lokal), data dictionary, quality report |
-| Member 2 — Hadoop & Hive Engineer | HDFS dan batch MapReduce; Hive jika dipakai | `src/batch/`, skrip HDFS, hasil batch, dokumentasi algoritma |
-| Member 3 — Spark Engineer | Simulator transaksi dan Spark streaming | `src/streaming/`, event schema, hasil streaming, dokumentasi |
-| Member 4 — BI & Integration Engineer | Dashboard, adapter data, integrasi dan pengujian end-to-end | `src/dashboard/`, testing integrasi, diagram arsitektur |
+Revenue berarti nilai barang (kolom price) pada pesanan delivered, tanpa ongkos kirim, dalam BRL.
 
-Setiap anggota juga menulis dokumentasi dan menguji modulnya. Integrasi, validasi metrik dan finalisasi laporan dilakukan bersama.
+## 3. Persyaratan
+
+- Python 3.11 atau 3.12
+- Docker Desktop (Hadoop berjalan di container)
+- Java 17 dan Maven (membangun jar MapReduce)
+- Spark (Member 3): diuji di WSL 2 Ubuntu 24.04 dengan Python 3.12, OpenJDK 11 dan 21, PySpark 3.5.6 dari pip
+
+Versi Hadoop: 3.4.2 (image apache/hadoop). Versi Spark: 3.5.6.
 
 ## 4. Dataset
 
-Unduh **secara manual** dari Kaggle (tidak perlu API Key pada tahap awal):
+Unduh manual dari Kaggle, ekstrak, lalu simpan enam file berikut di `data/raw/`:
 
-1. [Brazilian E-Commerce Public Dataset by Olist](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce)
-2. [Marketing Funnel by Olist](https://www.kaggle.com/datasets/olistbr/marketing-funnel-olist)
+1. [Brazilian E-Commerce Public Dataset by Olist](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce): olist_orders_dataset.csv, olist_order_items_dataset.csv, olist_products_dataset.csv, olist_customers_dataset.csv, product_category_name_translation.csv
+2. [Marketing Funnel by Olist](https://www.kaggle.com/datasets/olistbr/marketing-funnel-olist): olist_closed_deals_dataset.csv
 
-Setelah ekstraksi ZIP, simpan **hanya enam file** berikut di `data/raw/`:
+Dataset mentah tidak ikut repository. Detail sumber, jumlah baris, dan lisensi ada di [data/README.md](data/README.md).
 
-```text
-data/raw/
-├── olist_orders_dataset.csv
-├── olist_order_items_dataset.csv
-├── olist_products_dataset.csv
-├── olist_customers_dataset.csv
-├── product_category_name_translation.csv
-└── olist_closed_deals_dataset.csv
-```
+## 5. Menjalankan sistem
 
-**Jangan commit dataset mentah ke GitHub.** File asli bisa diunduh dari sumber yang sama. Folder `data/raw/` dan `data/processed/` diabaikan Git. Jika membutuhkan data untuk tes, gunakan contoh kecil yang tidak sensitif pada `data/samples/`.
+Jalankan dari root repository, berurutan.
 
-**Relasi utama:** `order_items.order_id → orders.order_id`, `order_items.product_id → products.product_id`, `orders.customer_id → customers.customer_id`, `order_items.seller_id → closed_deals.seller_id` (cek keunikan dan match rate sebelum join), serta kategori produk ke tabel terjemahan. Grain data hasil ETL: **satu baris per `order_id` + `order_item_id`**. Tidak semua `order_id` yang berulang adalah duplikasi.
+### 5.1 Setup Python
 
-## 5. Persyaratan lokal
-
-- Git dan akun GitHub yang memiliki akses ke repository kelompok.
-- Python **3.11 atau 3.12**; kelompok harus menyepakati satu versi yang digunakan bersama.
-- VS Code atau editor Python lain.
-- Dependensi awal: `pandas`, `numpy`, `pyarrow`, `jupyter`, `pytest`.
-- Hadoop, Hive, Spark, Docker: **belum diperlukan untuk menjalankan eksplorasi Member 1**; environment modul lain didokumentasikan menyusul setelah diverifikasi anggota terkait.
-- Spark (Member 3), sudah diverifikasi: WSL 2 Ubuntu 24.04, OpenJDK 11 atau 21, Python 3.12, **PySpark 3.5.6 dari pip** (`infra/spark/requirements-spark.txt`). Jangan arahkan `SPARK_HOME` ke instalasi Spark versi lain; lihat [docs/stream_processing.md](docs/stream_processing.md).
-
-Proyek dapat dikerjakan dari macOS maupun Windows; gunakan `pathlib` untuk lokasi file dan jangan commit `.venv` atau konfigurasi lokal.
-
-## 6. Quick start: macOS
+macOS atau Linux:
 
 ```bash
-cd "$HOME/Herd/big data/BigData-Proyek"
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
+python -m pip install -r requirements.txt -r requirements-member4.txt
 ```
 
-Unduh enam CSV (lihat Bagian 4), kemudian:
-
-```bash
-python src/etl/explore.py
-```
-
-Jika `explore.py` belum tersedia atau belum di-merge, ambil versi terbaru dari branch `main` atau branch Member 1 sesuai progres tim.
-
-## 7. Quick start: Windows PowerShell
-
-Clone repository pada lokasi pilihan sendiri, misalnya `Documents\BigData-Proyek`. **Tidak perlu membuat folder Herd.**
+Windows PowerShell:
 
 ```powershell
-cd "$HOME\Documents\BigData-Proyek"
 py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
+python -m pip install -r requirements.txt -r requirements-member4.txt
 ```
 
-Bila `py -3.11` tidak tersedia, periksa instalasi Python dengan `py --list` atau `python --version` dan samakan versinya dengan tim. Jika PowerShell memblokir aktivasi, gunakan Command Prompt (`.venv\Scripts\activate.bat`) atau sesuaikan kebijakan eksekusi sesuai kebijakan perangkat.
+### 5.2 ETL
 
-Setelah menempatkan enam CSV di `data\raw\`:
-
-```powershell
-python src/etl/explore.py
+```bash
+python src/etl/extract.py
+python src/etl/transform.py
+python src/etl/clean.py
+python src/etl/transform_features.py
+python src/etl/partition.py
 ```
 
-## 7a. Menjalankan modul Spark (Member 3, WSL/Linux)
+Hasil: `data/processed/historical_sales.csv`, `data/processed/replay_sales.csv`, dan laporan di `outputs/quality/`.
+
+### 5.3 Batch (Hadoop MapReduce)
+
+```bash
+cd src/batch
+docker compose up -d
+docker compose ps
+mvn clean package
+docker compose exec namenode bash /workspace/src/batch/scripts/run_pipeline.sh
+cd ../..
+```
+
+Tunggu sekitar satu menit setelah `docker compose up` sampai NameNode siap (http://localhost:9870) sebelum menjalankan pipeline. Antarmuka YARN: http://localhost:8088.
+
+Hasil: `outputs/batch/historical_metrics.json` dan `outputs/batch/validation_report.json` (status harus PASS).
+
+Hentikan container setelah selesai:
+
+```bash
+cd src/batch
+docker compose down
+cd ../..
+```
+
+### 5.4 Spark (RDD dan Structured Streaming)
+
+Script `infra/spark/*.sh` hanya berjalan di Linux atau WSL. Setup sekali:
 
 ```bash
 python3 -m venv ~/venvs/retailpulse
 ~/venvs/retailpulse/bin/pip install -r infra/spark/requirements-spark.txt
-
-bash infra/spark/run_rdd.sh                  # validasi RDD vs ETL & Hadoop
-bash infra/spark/run_stream.sh --reset       # terminal 1: Structured Streaming
-bash infra/spark/run_producer.sh             # terminal 2: replay ±500 item
-bash infra/spark/run_tests.sh                # tes Member 3
 ```
 
-Output live untuk dashboard ditulis ke `outputs/streaming/`. Detail algoritma, kontrak output, dan bukti pengujian: [docs/stream_processing.md](docs/stream_processing.md).
+Jalankan:
 
-## 8. Struktur repository (target)
+```bash
+bash infra/spark/run_rdd.sh
+bash infra/spark/run_stream.sh --reset
+bash infra/spark/run_producer.sh
+bash infra/spark/run_tests.sh
+```
+
+`run_stream.sh` dan `run_producer.sh` dijalankan di dua terminal berbeda. Stream processor dijalankan lebih dulu dan dibiarkan hidup. Demo duplikat dan data rusak:
+
+```bash
+bash infra/spark/demo_inject.sh duplicate
+bash infra/spark/demo_inject.sh invalid
+```
+
+Total di `outputs/streaming/live_metrics.json` tidak boleh berubah setelah kedua perintah itu. Detail algoritma dan bukti: [docs/stream_processing.md](docs/stream_processing.md).
+
+### 5.5 Dashboard
+
+```bash
+python -m streamlit run src/dashboard/app.py
+```
+
+Buka http://localhost:8501. Pilih mode **Pipeline lokal** untuk membaca output hasil run. Mode **Mock sintetis** hanya untuk uji tampilan dan berlabel MOCK.
+
+## 6. Pengujian
+
+```bash
+python -m pytest -q tests
+```
+
+Pengujian Java (batch):
+
+```bash
+cd src/batch
+mvn test
+cd ../..
+```
+
+Dokumentasi pengujian kualitas data: [docs/data_quality_testing.md](docs/data_quality_testing.md).
+
+## 7. Struktur repository
 
 ```text
 BigData-Proyek/
 ├── data/
-│   ├── raw/                 # CSV asli, tidak di-commit
-│   ├── processed/           # hasil ETL, tidak di-commit
-│   └── samples/             # sampel kecil untuk pengujian
+│   ├── raw/               dataset Kaggle, tidak di-commit
+│   ├── processed/         hasil ETL, tidak di-commit
+│   └── samples/           sampel kecil dan fixture
 ├── src/
-│   ├── etl/                 # Member 1
-│   ├── batch/               # Member 2
-│   ├── streaming/           # Member 3
-│   └── dashboard/           # Member 4
-├── tests/
-├── docs/
-│   ├── etl.md
-│   ├── data_dictionary.md
-│   └── architecture.md
+│   ├── etl/               ekstraksi, cleaning, transformasi, split
+│   ├── batch/             Hadoop MapReduce (Java), Docker, skrip HDFS
+│   ├── rdd/               validasi PySpark RDD
+│   ├── streaming/         producer dan Spark Structured Streaming
+│   └── dashboard/         aplikasi Streamlit
+├── infra/spark/           skrip menjalankan Spark
+├── tests/                 pengujian Python
+├── docs/                  dokumentasi per modul
 ├── requirements.txt
-├── .gitignore
+├── requirements-member4.txt
 └── README.md
 ```
 
-Struktur tersebut adalah target; beberapa folder/file baru muncul setelah modul selesai dikembangkan.
+## 8. Definisi metrik
 
-## 9. Alur pemrosesan data (target)
+- **Revenue:** jumlah price pada pesanan delivered, tanpa ongkos kirim (BRL).
+- **Orders:** jumlah order_id unik.
+- **Items sold:** jumlah baris item pesanan.
+- **Average order value:** revenue dibagi orders.
+- **Kategori, bulan, wilayah:** agregasi revenue per dimensi tersebut.
 
-```text
-Kaggle dataset A + Kaggle dataset B
-            |
-     Python extraction
-            |
-  Cleaning + validation + join
-            |
-Augmentation + feature selection
-            |
-   Clean sales item-level data
-       /              \
-Historical partition   Replay partition
-       |                   |
-      HDFS            Python producer
-       |                   |
-Hadoop MapReduce     Spark Structured Streaming
-       |                   |
-Batch metrics          Live metrics
-       \                   /
-          Serving / dashboard
-```
+Hasil historis dan hasil live (replay) ditampilkan terpisah dan tidak dijumlahkan.
 
-Partisi historis vs replay dibuat berdasarkan **urutan waktu dan unit pesanan**, sehingga satu pesanan tidak terpecah. Pembagian awal 80:20 hanya rancangan simulasi dan perlu dicatat dalam laporan. Metrik historis dan live tidak dijumlahkan begitu saja bila periode datanya berbeda.
+## 9. Dokumentasi
 
-## 10. Definisi metrik
+| Dokumen | Isi |
+| --- | --- |
+| [docs/data_integration.md](docs/data_integration.md) | Ekstraksi dan join dua sumber |
+| [docs/data_cleaning.md](docs/data_cleaning.md) | Cleaning, augmentasi, reduksi dimensi |
+| [docs/data_quality_testing.md](docs/data_quality_testing.md) | Skenario data bermasalah |
+| [docs/data_contract.md](docs/data_contract.md) | Kontrak data antarmodul |
+| [docs/data_dictionary.md](docs/data_dictionary.md) | Kamus data |
+| [docs/batch.md](docs/batch.md) | Algoritma MapReduce dan validasi |
+| [docs/stream_processing.md](docs/stream_processing.md) | Algoritma RDD dan streaming |
+| [docs/member4/](docs/member4/) | Arsitektur, kebutuhan bisnis, panduan dashboard |
 
-- **Revenue:** jumlah `price` dari item pada pesanan dengan status `delivered`, tidak termasuk ongkos kirim (BRL).
-- **Total orders:** jumlah `order_id` unik.
-- **Items sold:** jumlah baris item pesanan setelah validasi grain.
-- **Average order value:** `revenue / total_orders`.
-- **Monthly/category/region performance:** agregasi revenue berdasarkan bulan, kategori produk, atau negara bagian pelanggan.
+## 10. Troubleshooting
 
-Metrik ini merupakan keputusan proyek yang harus konsisten di ETL, batch, streaming dan dashboard. Sebelum memakai seller segment, periksa apakah tabel `closed_deals` punya lebih dari satu baris untuk setiap `seller_id` supaya join tidak menggandakan revenue.
+- **`python: command not found` di macOS:** aktifkan venv dengan `source .venv/bin/activate`, atau pakai `python3`.
+- **`docker: command not found`:** buka Docker Desktop dan tunggu statusnya Running, lalu buka terminal baru.
+- **`Connection refused` ke namenode:** NameNode belum siap. Tunggu sekitar satu menit, cek `docker compose ps` dan `docker compose logs namenode`, lalu ulangi `run_pipeline.sh`.
+- **`JAR file not found`:** jalankan `mvn clean package` di `src/batch`.
+- **`FileNotFoundError` di ETL:** pastikan enam CSV ada di `data/raw/` dengan nama persis sama dan perintah dijalankan dari root repository.
+- **Halaman dashboard menampilkan "File belum tersedia":** output modul terkait belum dihasilkan, jalankan tahap yang sesuai di Bagian 5.
+- **CSV ikut masuk Git:** hentikan sebelum commit, cek `.gitignore`, lalu `git restore --staged data/raw/<nama-file>`.
 
-## 11. Prosedur kerja Git (branch permanen per anggota)
+## Referensi
 
-Branch:
-
-- `main` — kode terintegrasi
-- `member-1` — ETL
-- `member-2` — Hadoop/Hive
-- `member-3` — Spark
-- `member-4` — BI/integrasi
-
-Setiap mulai sesi kerja di branch milik sendiri:
-
-```bash
-git switch member-1          # sesuaikan dengan anggota
-git fetch origin
-git merge origin/main
-```
-
-Saat selesai satu unit pekerjaan:
-
-```bash
-git status
-git add src/etl docs/etl.md   # sesuaikan file yang diubah
-git commit -m "feat(etl): describe change"
-git push origin member-1
-```
-
-Buat Pull Request `member-1 → main`, lakukan review, lalu merge. **Jangan hapus branch anggota.** Setelah merge, sinkronkan lagi dengan `main` sebelum melanjutkan pekerjaan. Hindari mengedit file yang sama secara bersamaan tanpa koordinasi.
-
-## 12. Troubleshooting
-
-**`FileNotFoundError`:** pastikan enam CSV tersedia di `data/raw/`, namanya persis sama, dan menjalankan perintah dari root proyek. **Jangan ubah kode menjadi absolute path spesifik laptop.**
-
-**`ModuleNotFoundError: pandas`:** aktifkan virtual environment yang benar, lalu jalankan `python -m pip install -r requirements.txt`.
-
-**`python: command not found` di macOS:** aktifkan `.venv`, atau cek instalasi dengan `python3 --version`.
-
-**CSV ikut masuk Git:** hentikan sebelum commit; cek `.gitignore` dan gunakan `git status`. Bila sudah di-stage, gunakan `git restore --staged data/raw/<filename>`.
-
-**Conflict saat merge:** cek file yang konflik menggunakan `git status`, selesaikan, uji lagi, lalu commit merge. Jangan gunakan `git push --force` ke branch kelompok.
-
-## Referensi dataset
-
-- [Olist — Brazilian E-Commerce Public Dataset](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce)
-- [Olist — Marketing Funnel](https://www.kaggle.com/datasets/olistbr/marketing-funnel-olist)
-
----
-
-**Catatan kolaborasi:** README ini adalah dokumentasi hidup. Setiap anggota memperbarui bagian terkait setelah fitur yang dikerjakannya benar-benar berjalan.
+- [Olist, Brazilian E-Commerce Public Dataset](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce)
+- [Olist, Marketing Funnel by Olist](https://www.kaggle.com/datasets/olistbr/marketing-funnel-olist)
+- [Apache Spark, Structured Streaming Programming Guide](https://spark.apache.org/docs/3.5.6/structured-streaming-programming-guide.html)
