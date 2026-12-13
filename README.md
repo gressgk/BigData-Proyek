@@ -217,33 +217,7 @@ git push origin member-1
 
 Buat Pull Request `member-1 → main`, lakukan review, lalu merge. **Jangan hapus branch anggota.** Setelah merge, sinkronkan lagi dengan `main` sebelum melanjutkan pekerjaan. Hindari mengedit file yang sama secara bersamaan tanpa koordinasi.
 
-## 12. Roadmap
-
-| Periode | Sasaran |
-| --- | --- |
-| 19–23 Nov | Setup repo, dataset, arsitektur, environment dan kontrak data |
-| 24–29 Nov | ETL, Hadoop dasar, Spark dasar, dashboard dengan mock data |
-| 30 Nov–5 Des | Pengembangan modul utama + validation |
-| 6–10 Des | Integrasi end-to-end dan perbaikan bug |
-| 11–13 Des | Pengujian, laporan, dan persiapan demo |
-| 14–15 Des | Final review dan pengumpulan |
-
-**15 Desember adalah target kerja tim**. Mengikuti arahan dosen, batas pengumpulan resmi adalah hari UAS.
-
-## 13. Perkembangan implementasi
-
-| Modul | Status saat README awal disusun |
-| --- | --- |
-| Dataset acquisition & `explore.py` | Awal eksplorasi — perlu diverifikasi lewat commit dan output lokal |
-| ETL cleaning/integration | Planned |
-| HDFS dan Hadoop | Planned |
-| Spark streaming + RDD validation | Selesai dan teruji (13 tes lulus; full replay 21.897 item cocok dengan ETL; RDD cocok dengan Hadoop 74/74 kategori) — [docs/stream_processing.md](docs/stream_processing.md) |
-| Dashboard | Planned |
-| End-to-end testing | Planned |
-
-Perbarui tabel status ini hanya berdasarkan implementasi yang sudah berhasil dijalankan dan diuji.
-
-## 14. Troubleshooting
+## 12. Troubleshooting
 
 **`FileNotFoundError`:** pastikan enam CSV tersedia di `data/raw/`, namanya persis sama, dan menjalankan perintah dari root proyek. **Jangan ubah kode menjadi absolute path spesifik laptop.**
 
@@ -254,18 +228,6 @@ Perbarui tabel status ini hanya berdasarkan implementasi yang sudah berhasil dij
 **CSV ikut masuk Git:** hentikan sebelum commit; cek `.gitignore` dan gunakan `git status`. Bila sudah di-stage, gunakan `git restore --staged data/raw/<filename>`.
 
 **Conflict saat merge:** cek file yang konflik menggunakan `git status`, selesaikan, uji lagi, lalu commit merge. Jangan gunakan `git push --force` ke branch kelompok.
-
-## 15. Dokumentasi dan pengumpulan
-
-Dokumentasi akhir mencakup source code, diagram arsitektur, spesifikasi data, algoritma processing, penanganan data bermasalah, hasil pengujian, dan cara menjalankan sistem.
-
-Instruksi pada PPT dosen:
-
-- Email: `joan@istts.ac.id`
-- Subject: `BIGDATA_UAS_2026_GASAL`
-- Body: NRP dan nama seluruh anggota
-- Attachment: tautan Google Drive pengumpulan
-- Deadline resmi: hari UAS
 
 ## Referensi dataset
 
